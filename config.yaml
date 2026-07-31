@@ -1,0 +1,21 @@
+# 信息源配置：name 会显示在简报里，url 支持 RSS/Atom
+sources:
+  - name: "阮一峰的网络日志"
+    url: "https://www.ruanyifeng.com/blog/atom.xml"
+  - name: "少数派"
+    url: "https://sspai.com/feed"
+  - name: "Hacker News"
+    url: "https://hnrss.org/frontpage"
+  - name: "Solidot"
+    url: "https://www.solidot.org/index.rss"
+
+# 兴趣画像：Day 2 起用于 LLM 筛选打分，先用日常语言描述你想看什么
+interest_profile: |
+  关注 AI/大模型应用、编程与开发者工具、自动化与效率提升、
+  互联网技术趋势。不关注：娱乐八卦、体育、政经评论。
+
+# 抓取间隔（分钟），供后续定时调度使用
+fetch_interval_minutes: 60
+
+# 数据存储
+db_path: "data/intel_hub.db"
