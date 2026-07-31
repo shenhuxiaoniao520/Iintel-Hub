@@ -1,6 +1,7 @@
-"""SQLite 存储层。"""
+"""SQLite 存储层：条目 + 正文分块（chunks）+ FTS5 关键词索引（trigram）。"""
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable, TYPE_CHECKING
@@ -17,6 +18,7 @@ CREATE TABLE IF NOT EXISTS items (
     author TEXT,
     published_at TEXT,
     summary_raw TEXT,
+    content TEXT,
     fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
     status TEXT NOT NULL DEFAULT 'new',
     score REAL,
@@ -26,12 +28,18 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS idx_items_published ON items(published_at);
 CREATE INDEX IF NOT EXISTS idx_items_status ON items(status);
 
-CREATE TABLE IF NOT EXISTS embeddings (
-    item_id INTEGER PRIMARY KEY,
-    vector BLOB NOT NULL,
-    model TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    vector BLOB,
+    UNIQUE(item_id, seq)
 );
+CREATE INDEX IF NOT EXISTS idx_chunks_item ON chunks(item_id);
+
+-- trigram 分词支持中文子串匹配（≥3 字），用于混合检索的关键词一路
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, tokenize='trigram');
 """
 
 
@@ -48,10 +56,13 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 def _ensure_columns(conn: sqlite3.Connection) -> None:
     """轻量迁移：老版本的库缺列时补列（CREATE TABLE IF NOT EXISTS 不会更新已有表）。"""
     cols = {row[1] for row in conn.execute("PRAGMA table_info(items)")}
-    if "duplicate_of" not in cols:
-        conn.execute("ALTER TABLE items ADD COLUMN duplicate_of INTEGER")
-        conn.commit()
+    for column, ddl in [("duplicate_of", "INTEGER"), ("content", "TEXT")]:
+        if column not in cols:
+            conn.execute(f"ALTER TABLE items ADD COLUMN {column} {ddl}")
+    conn.commit()
 
+
+# ---------- 条目 ----------
 
 def insert_entries(conn: sqlite3.Connection, entries: Iterable["Entry"]) -> int:
     """按 URL 去重插入，返回实际新增的条数。"""
@@ -160,14 +171,63 @@ def count_sources(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT COUNT(DISTINCT source) FROM items").fetchone()[0]
 
 
-def get_items_for_embedding(conn: sqlite3.Connection, limit: int = 500) -> list[sqlite3.Row]:
-    """还没有向量的非重复条目（优先用 AI 摘要，没有就用原始摘要）。"""
+# ---------- 正文 ----------
+
+def get_items_without_content(conn: sqlite3.Connection, limit: int = 30) -> list[sqlite3.Row]:
+    """还没抓过正文的非重复条目（高分优先，正文投入先给重要内容）。"""
     return conn.execute(
         """
-        SELECT i.id, i.title, COALESCE(i.summary_ai, i.summary_raw, '') AS text
+        SELECT id, url, score FROM items
+        WHERE status != 'duplicate' AND content IS NULL
+        ORDER BY COALESCE(score, 0) DESC, id
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+
+
+def set_item_content(conn: sqlite3.Connection, item_id: int, content: str) -> None:
+    conn.execute("UPDATE items SET content = ? WHERE id = ?", (content, item_id))
+    conn.commit()
+
+
+# ---------- 分块与索引 ----------
+
+def replace_chunks(
+    conn: sqlite3.Connection, item_id: int, texts: list[str], title: str = ""
+) -> list[int]:
+    """重建某条目的全部块（先删后插），并同步 FTS 索引（FTS 文本带标题）。返回块 id 列表。"""
+    old_ids = [
+        row[0]
+        for row in conn.execute("SELECT id FROM chunks WHERE item_id = ?", (item_id,)).fetchall()
+    ]
+    if old_ids:
+        conn.executemany("DELETE FROM chunks_fts WHERE rowid = ?", [(i,) for i in old_ids])
+        conn.execute("DELETE FROM chunks WHERE item_id = ?", (item_id,))
+
+    ids = []
+    for seq, text in enumerate(texts):
+        cur = conn.execute(
+            "INSERT INTO chunks (item_id, seq, text) VALUES (?, ?, ?)",
+            (item_id, seq, text),
+        )
+        chunk_id = cur.lastrowid
+        fts_text = f"{title}\n{text}" if title else text
+        conn.execute("INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (chunk_id, fts_text))
+        ids.append(chunk_id)
+    conn.commit()
+    return ids
+
+
+def get_items_without_chunks(conn: sqlite3.Connection, limit: int = 200) -> list[sqlite3.Row]:
+    """还没有分块的非重复条目（正文优先，没正文就用标题+摘要）。"""
+    return conn.execute(
+        """
+        SELECT i.id, i.title, i.content,
+               COALESCE(i.summary_ai, i.summary_raw, '') AS summary
         FROM items i
-        LEFT JOIN embeddings e ON e.item_id = i.id
-        WHERE i.status != 'duplicate' AND e.item_id IS NULL
+        LEFT JOIN chunks c ON c.item_id = i.id
+        WHERE i.status != 'duplicate' AND c.id IS NULL
         ORDER BY i.id
         LIMIT ?
         """,
@@ -175,27 +235,86 @@ def get_items_for_embedding(conn: sqlite3.Connection, limit: int = 500) -> list[
     ).fetchall()
 
 
-def upsert_embedding(conn: sqlite3.Connection, item_id: int, vector: bytes, model: str) -> None:
-    conn.execute(
-        "INSERT OR REPLACE INTO embeddings (item_id, vector, model) VALUES (?, ?, ?)",
-        (item_id, vector, model),
-    )
+def get_unvectorized_chunks(conn: sqlite3.Connection, limit: int = 500) -> list[sqlite3.Row]:
+    """未向量化的块（带上条目标题：向量化时每块都拼标题，保住标题信号）。"""
+    return conn.execute(
+        """
+        SELECT c.id, c.text, i.title
+        FROM chunks c
+        JOIN items i ON i.id = c.item_id
+        WHERE c.vector IS NULL
+        ORDER BY c.id
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+
+
+def set_chunk_vector(conn: sqlite3.Connection, chunk_id: int, vector: bytes) -> None:
+    conn.execute("UPDATE chunks SET vector = ? WHERE id = ?", (vector, chunk_id))
     conn.commit()
 
 
-def load_embeddings(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """加载全部向量及其条目信息，用于内存内余弦检索。"""
+def load_chunk_embeddings(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """加载全部已向量化块及其条目信息，用于内存内余弦检索。"""
     return conn.execute(
         """
-        SELECT e.item_id, e.vector, i.source, i.title, i.url,
-               i.published_at, i.fetched_at,
-               COALESCE(i.summary_ai, i.summary_raw, '') AS text
-        FROM embeddings e
-        JOIN items i ON i.id = e.item_id
-        WHERE i.status != 'duplicate'
+        SELECT c.id AS chunk_id, c.text AS chunk_text, c.vector,
+               i.id AS item_id, i.source, i.title, i.url,
+               i.published_at, i.fetched_at
+        FROM chunks c
+        JOIN items i ON i.id = c.item_id
+        WHERE c.vector IS NOT NULL AND i.status != 'duplicate'
         """
     ).fetchall()
 
 
+def fts_search(conn: sqlite3.Connection, query: str, limit: int = 10) -> list[tuple[int, float]]:
+    """FTS5 关键词检索（OR 语义 + bm25 排序），返回 (chunk_id, bm25 分数)。
+
+    AND 语义对自然语言提问太苛刻（任一词缺失即零结果），
+    故清洗标点后按 OR 组合，交给 bm25 排序，由 RRF 与向量路融合制衡。
+    """
+    terms = []
+    for token in query.split():
+        cleaned = re.sub(r"[^\w]+", "", token)
+        if len(cleaned) >= 3:  # trigram 最小匹配长度
+            terms.append(cleaned)
+    if not terms:
+        return []
+    match = " OR ".join(f'"{t}"' for t in terms)
+    try:
+        return [
+            (row["rowid"], row["rank"])
+            for row in conn.execute(
+                "SELECT rowid, rank FROM chunks_fts WHERE chunks_fts MATCH ? "
+                "ORDER BY rank LIMIT ?",
+                (match, limit),
+            ).fetchall()
+        ]
+    except sqlite3.OperationalError:  # 查询语法不被接受时降级为空，向量路兜底
+        return []
+
+
+def get_chunks_by_ids(conn: sqlite3.Connection, chunk_ids: list[int]) -> dict[int, sqlite3.Row]:
+    """按 id 批量取块及条目信息，返回 {chunk_id: row}。"""
+    if not chunk_ids:
+        return {}
+    placeholders = ",".join("?" * len(chunk_ids))
+    rows = conn.execute(
+        f"""
+        SELECT c.id AS chunk_id, c.text AS chunk_text,
+               i.id AS item_id, i.source, i.title, i.url,
+               i.published_at, i.fetched_at
+        FROM chunks c
+        JOIN items i ON i.id = c.item_id
+        WHERE c.id IN ({placeholders}) AND i.status != 'duplicate'
+        """,
+        chunk_ids,
+    ).fetchall()
+    return {row["chunk_id"]: row for row in rows}
+
+
 def count_embeddings(conn: sqlite3.Connection) -> int:
-    return conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
+    """已向量化块数（对外仍叫 embeddings，实际粒度是 chunk）。"""
+    return conn.execute("SELECT COUNT(*) FROM chunks WHERE vector IS NOT NULL").fetchone()[0]

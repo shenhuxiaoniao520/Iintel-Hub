@@ -7,4 +7,5 @@ fastembed>=0.3
 numpy>=1.26
 fastapi>=0.110
 uvicorn>=0.29
+trafilatura>=1.12
 pytest>=8.0

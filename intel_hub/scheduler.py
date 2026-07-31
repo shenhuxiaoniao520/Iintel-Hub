@@ -18,9 +18,10 @@ def _job(config: Config) -> None:
         stats = run_full(config, conn)
         new_total = sum(v for k, v in stats.items() if isinstance(v, int) and not k.startswith("_"))
         print(
-            f"[{now}] 新增 {new_total} 条，去重 {stats.get('_duplicates', 0)}，"
-            f"打分 {stats.get('_scored', 0)}，索引 {stats.get('_embedded', 0)}，"
-            f"库内共 {count_items(conn)} 条 / 索引 {count_embeddings(conn)} 条",
+            f"[{now}] 新增 {new_total}，去重 {stats.get('_duplicates', 0)}，"
+            f"打分 {stats.get('_scored', 0)}，正文 {stats.get('_content', 0)}，"
+            f"分块 {stats.get('_chunked', 0)}，索引 {stats.get('_embedded', 0)}，"
+            f"库内共 {count_items(conn)} 条 / 索引 {count_embeddings(conn)} 块",
             flush=True,
         )
     except Exception as exc:  # 单轮失败不影响后续调度

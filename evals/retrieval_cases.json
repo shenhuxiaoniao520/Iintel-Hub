@@ -1,0 +1,17 @@
+[
+  {"question": "DeepSeek 最近有什么更新？", "expect_url_contains": "api-docs.deepseek.com"},
+  {"question": "Kimi 新模型开源的新闻", "expect_url_contains": "ifanr.com/1673258"},
+  {"question": "AI agent 的图形界面应该怎么设计", "expect_url_contains": "marbleos.com"},
+  {"question": "GitHub 堆叠 PR 功能上线", "expect_url_contains": "stacked-pull-requests"},
+  {"question": "把 DeepSeek 蒸馏到其他模型的实践", "expect_url_contains": "distillation-censorship"},
+  {"question": "AI 会导致大规模失业吗", "expect_url_contains": "sid=84956"},
+  {"question": "图灵奖得主怎么看大模型和 AGI", "expect_url_contains": "sid=84970"},
+  {"question": "用 AI 全自动写论文做科研的工具", "expect_url_contains": "qiewenpaper-codex"},
+  {"question": "Windows 上有什么文件中转工具", "expect_url_contains": "popdrop"},
+  {"question": "AI 编程 Agent 有什么安全风险", "expect_url_contains": "u4rDqep8zVWUJsqVoQ23"},
+  {"question": "多 Agent 开发工作流实战案例", "expect_url_contains": "DHDOQWmDXa4obvC4l99E"},
+  {"question": "AI 内存的基础知识科普", "expect_url_contains": "weekly-issue-404"},
+  {"question": "React Compiler 为什么迁移到 Rust", "expect_url_contains": "xeM23uOSNw0s7Q8xUCTp"},
+  {"question": "谷歌用 AI 修了多少 Chrome 漏洞", "expect_url_contains": "chrome-stronger-with-every-update"},
+  {"question": "NVIDIA 新芯片如何降低 token 成本", "expect_url_contains": "3gb6NlxK6c0A9or5Zfbt"}
+]

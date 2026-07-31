@@ -232,7 +232,7 @@ async function ask() {
     });
     const d = await r.json();
     const cites = d.sources.map(s =>
-      `<div>[${s.index}] <a href="${esc(s.url)}" target="_blank">${esc(s.title)}</a>（${esc(s.source)} · 相似度 ${s.similarity}）</div>`
+      `<div>[${s.index}] <a href="${esc(s.url)}" target="_blank">${esc(s.title)}</a>（${esc(s.source)} · ${s.match_type === 'vector' ? '相似度 ' + s.similarity : '关键词命中'}）</div>`
     ).join('');
     document.getElementById('pending').outerHTML =
       `<div class="card"><div class="q">Q：${esc(q)}</div><div class="answer">${esc(d.answer)}</div>
