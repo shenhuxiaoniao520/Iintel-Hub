@@ -25,9 +25,10 @@
   .gen-btn { padding: 9px 20px; background: #1a56db; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; }
   .gen-btn:disabled { background: #aaa; cursor: wait; }
   .card { background: #fff; border-radius: 10px; padding: 16px 18px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-  .card .meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; color: #999; }
+  .card .meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; color: #999; flex-wrap: wrap; }
   .badge { background: #fff3e0; color: #e65100; font-weight: 600; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
   .src { background: #e8f0fe; color: #1a56db; padding: 2px 8px; border-radius: 10px; }
+  .cat { background: #e6f4ea; color: #137333; padding: 2px 8px; border-radius: 10px; }
   .card a.title { font-size: 16px; font-weight: 600; color: #1a1a1a; text-decoration: none; line-height: 1.4; }
   .card a.title:hover { color: #1a56db; }
   .card .summary { margin-top: 8px; font-size: 13px; color: #555; line-height: 1.6; }
@@ -44,6 +45,11 @@
   .cite a { color: #1a56db; text-decoration: none; }
   .loading { color: #999; padding: 30px; text-align: center; }
   .toast { font-size: 13px; color: #2e7d32; margin-bottom: 10px; min-height: 18px; }
+  .feed-meta { margin-left: auto; font-size: 13px; color: #666; white-space: nowrap; }
+  .pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 18px 0; font-size: 14px; color: #333; font-weight: 500; }
+  .pager button { padding: 8px 22px; border: 1px solid #1a1a1a; background: #fff; border-radius: 8px; cursor: pointer; font-size: 14px; }
+  .pager button:hover:not(:disabled) { background: #1a1a1a; color: #fff; }
+  .pager button:disabled { opacity: .35; cursor: default; }
   .hidden { display: none; }
 </style>
 </head>
@@ -70,6 +76,7 @@
         <option value="168">近 7 天</option>
         <option value="" selected>全部时间</option>
       </select>
+      <select id="f-category"><option value="">全部领域</option></select>
       <select id="f-source"><option value="">全部来源</option></select>
       <select id="f-score">
         <option value="0">不限评分</option>
@@ -79,9 +86,10 @@
         <option value="9">≥9 分</option>
       </select>
       <select id="f-limit">
-        <option value="10">10 条</option>
-        <option value="20" selected>20 条</option>
-        <option value="30">30 条</option>
+        <option value="20">20 条</option>
+        <option value="30" selected>30 条</option>
+        <option value="50">50 条</option>
+        <option value="100">100 条</option>
       </select>
       <input id="f-keyword" placeholder="关键词（可选）" style="max-width:130px" />
       <button class="gen-btn" id="digest-btn" onclick="genDigest()">生成导读</button>
@@ -93,9 +101,21 @@
 
   <div id="feed-panel" class="hidden">
     <div class="toolbar">
+      <select id="feed-category" onchange="changeCategory()"><option value="">全部领域</option></select>
       <input id="search" placeholder="搜索标题或摘要，回车确认" />
+      <select id="page-size" onchange="changePageSize()">
+        <option value="20">20 条/页</option>
+        <option value="50">50 条/页</option>
+        <option value="100">100 条/页</option>
+      </select>
+      <span class="feed-meta" id="feed-meta"></span>
     </div>
     <div id="feed"></div>
+    <div class="pager" id="pager">
+      <button id="prev-btn" onclick="turnPage(-1)">‹ 上一页</button>
+      <span id="page-info"></span>
+      <button id="next-btn" onclick="turnPage(1)">下一页 ›</button>
+    </div>
   </div>
 
   <div id="ask-panel" class="hidden">
@@ -109,6 +129,8 @@
 
 <script>
 let currentTab = 'digest';
+let page = 1;
+let pageSize = 20;
 
 document.querySelectorAll('nav button').forEach(btn => {
   btn.onclick = () => {
@@ -119,7 +141,7 @@ document.querySelectorAll('nav button').forEach(btn => {
     document.getElementById('feed-panel').classList.toggle('hidden',
       currentTab === 'digest' || currentTab === 'ask');
     document.getElementById('ask-panel').classList.toggle('hidden', currentTab !== 'ask');
-    if (currentTab === 'top' || currentTab === 'latest') loadItems();
+    if (currentTab === 'top' || currentTab === 'latest') { page = 1; loadItems(); }
   };
 });
 
@@ -130,25 +152,45 @@ async function loadStats() {
     <span class="chip"><b>${d.items}</b>条情报</span>
     <span class="chip"><b>${d.recent_24h}</b>24h 新增</span>
     <span class="chip"><b>${d.high_score}</b>高分(≥8)</span>
-    <span class="chip"><b>${d.sources}</b>个信息源</span>
-    <span class="chip"><b>${d.embeddings}</b>条向量索引</span>`;
+    <span class="chip"><b>${d.embeddings}</b>块向量索引</span>`;
 }
 
-async function loadSources() {
-  const r = await fetch('/api/sources');
-  const d = await r.json();
-  const sel = document.getElementById('f-source');
-  sel.innerHTML = '<option value="">全部来源</option>'
-    + d.sources.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+async function loadFilters() {
+  const [sources, cats] = await Promise.all([
+    fetch('/api/sources').then(r => r.json()),
+    fetch('/api/categories').then(r => r.json()),
+  ]);
+  document.getElementById('f-source').innerHTML = '<option value="">全部来源</option>'
+    + sources.sources.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  const catOptions = '<option value="">全部领域</option>'
+    + cats.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  document.getElementById('f-category').innerHTML = catOptions;
+  document.getElementById('feed-category').innerHTML = catOptions;
 }
 
 async function loadItems() {
   const feed = document.getElementById('feed');
   feed.innerHTML = '<div class="loading">加载中…</div>';
   const q = document.getElementById('search').value.trim();
-  const r = await fetch(`/api/items?sort=${currentTab}&limit=50&q=${encodeURIComponent(q)}`);
+  const cat = document.getElementById('feed-category').value;
+  const r = await fetch(`/api/items?sort=${currentTab}&page=${page}&page_size=${pageSize}`
+    + `&q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}`);
   const d = await r.json();
   feed.innerHTML = d.items.map(renderCard).join('') || '<div class="loading">没有匹配的条目</div>';
+
+  const pages = Math.max(Math.ceil(d.total / pageSize), 1);
+  document.getElementById('feed-meta').textContent = `共 ${d.total} 条 · 第 ${d.page}/${pages} 页`;
+  document.getElementById('page-info').textContent = `第 ${d.page} / ${pages} 页`;
+  document.getElementById('prev-btn').disabled = d.page <= 1;
+  document.getElementById('next-btn').disabled = d.page >= pages;
+}
+
+function turnPage(delta) { page += delta; loadItems(); }
+function changeCategory() { page = 1; loadItems(); }
+function changePageSize() {
+  pageSize = parseInt(document.getElementById('page-size').value);
+  page = 1;
+  loadItems();
 }
 
 function renderCard(it) {
@@ -156,6 +198,7 @@ function renderCard(it) {
     <div class="card">
       <div class="meta">
         ${it.score != null ? `<span class="badge">★ ${it.score}</span>` : ''}
+        ${it.category ? `<span class="cat">${esc(it.category)}</span>` : ''}
         <span class="src">${esc(it.source)}</span>
         <span>${esc(it.time)}</span>
       </div>
@@ -173,6 +216,7 @@ async function genDigest() {
   const body = {
     hours: document.getElementById('f-hours').value || null,
     source: document.getElementById('f-source').value || null,
+    category: document.getElementById('f-category').value || null,
     min_score: parseFloat(document.getElementById('f-score').value),
     limit: parseInt(document.getElementById('f-limit').value),
     keyword: document.getElementById('f-keyword').value.trim() || null,
@@ -199,15 +243,16 @@ async function runPipeline() {
   const toast = document.getElementById('toast');
   btn.disabled = true;
   btn.textContent = '运行中…';
-  toast.textContent = '抓取 → 去重 → 打分 → 索引，可能需要一两分钟';
+  toast.textContent = '抓取 → 去重 → 打分 → 正文 → 分块 → 索引，可能需要几分钟';
   try {
     const r = await fetch('/api/pipeline/run', {method: 'POST'});
     const d = await r.json();
-    toast.textContent = `完成：新增 ${d.new} · 去重 ${d.duplicates} · 打分 ${d.scored} · 索引 ${d.embedded}`
+    toast.textContent = `完成：新增 ${d.new} · 去重 ${d.duplicates} · 打分 ${d.scored}`
+      + ` · 正文 ${d.content} · 分块 ${d.chunked} · 索引 ${d.embedded}`
       + (d.failed_sources.length ? `（失败源：${d.failed_sources.join('、')}）` : '');
     loadStats();
-    loadSources();
-    if (currentTab === 'top' || currentTab === 'latest') loadItems();
+    loadFilters();
+    if (currentTab === 'top' || currentTab === 'latest') { page = 1; loadItems(); }
   } catch (e) {
     toast.textContent = '运行失败，请查看服务端日志';
   }
@@ -249,7 +294,7 @@ document.getElementById('question').addEventListener('keydown', e => {
   if (e.key === 'Enter') ask();
 });
 document.getElementById('search').addEventListener('keydown', e => {
-  if (e.key === 'Enter') loadItems();
+  if (e.key === 'Enter') { page = 1; loadItems(); }
 });
 
 function esc(s) {
@@ -258,7 +303,7 @@ function esc(s) {
 }
 
 loadStats();
-loadSources();
+loadFilters();
 </script>
 </body>
 </html>

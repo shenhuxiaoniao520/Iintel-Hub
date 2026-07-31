@@ -18,12 +18,13 @@ def build_digest(
     source: str | None = None,
     min_score: float = 7.0,
     keyword: str | None = None,
+    category: str | None = None,
     limit: int = 20,
 ) -> dict:
     """按用户筛选条件生成导读，返回 {"overview": str, "items": [带 comment 的条目]}。"""
     rows = query_items(
         conn, hours=hours, source=source, min_score=min_score,
-        search=keyword or None, limit=limit,
+        search=keyword or None, category=category, limit=limit,
     )
     if not rows:
         return {"overview": "该筛选条件下没有匹配的情报，放宽条件或先运行一轮抓取。", "items": []}

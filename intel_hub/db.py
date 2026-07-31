@@ -56,7 +56,7 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
 def _ensure_columns(conn: sqlite3.Connection) -> None:
     """轻量迁移：老版本的库缺列时补列（CREATE TABLE IF NOT EXISTS 不会更新已有表）。"""
     cols = {row[1] for row in conn.execute("PRAGMA table_info(items)")}
-    for column, ddl in [("duplicate_of", "INTEGER"), ("content", "TEXT")]:
+    for column, ddl in [("duplicate_of", "INTEGER"), ("content", "TEXT"), ("category", "TEXT")]:
         if column not in cols:
             conn.execute(f"ALTER TABLE items ADD COLUMN {column} {ddl}")
     conn.commit()
@@ -84,26 +84,54 @@ def insert_entries(conn: sqlite3.Connection, entries: Iterable["Entry"]) -> int:
 def list_items(
     conn: sqlite3.Connection,
     limit: int = 20,
+    offset: int = 0,
     order_by_score: bool = False,
     search: str | None = None,
+    category: str | None = None,
 ) -> list[sqlite3.Row]:
     order = "score DESC" if order_by_score else "COALESCE(published_at, fetched_at) DESC"
+    where, params = _feed_filters(search, category)
+    params += [limit, offset]
+    return conn.execute(
+        f"""
+        SELECT source, title, url, published_at, fetched_at, status, score, summary_ai, category
+        FROM items
+        WHERE {where}
+        ORDER BY {order}
+        LIMIT ? OFFSET ?
+        """,
+        params,
+    ).fetchall()
+
+
+def count_feed_items(
+    conn: sqlite3.Connection, search: str | None = None, category: str | None = None
+) -> int:
+    """与 list_items 同条件的总数（翻页用）。"""
+    where, params = _feed_filters(search, category)
+    return conn.execute(f"SELECT COUNT(*) FROM items WHERE {where}", params).fetchone()[0]
+
+
+def _feed_filters(search: str | None, category: str | None) -> tuple[str, list]:
     where = "status != 'duplicate'"
     params: list = []
     if search:
         where += " AND (title LIKE ? OR summary_ai LIKE ?)"
         params += [f"%{search}%", f"%{search}%"]
-    params.append(limit)
-    return conn.execute(
-        f"""
-        SELECT source, title, url, published_at, fetched_at, status, score, summary_ai
-        FROM items
-        WHERE {where}
-        ORDER BY {order}
-        LIMIT ?
-        """,
-        params,
-    ).fetchall()
+    if category:
+        where += " AND category = ?"
+        params.append(category)
+    return where, params
+
+
+def list_categories(conn: sqlite3.Connection) -> list[str]:
+    """库内已出现的领域（供筛选下拉框）。"""
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT category FROM items WHERE category IS NOT NULL ORDER BY category"
+        ).fetchall()
+    ]
 
 
 def query_items(
@@ -112,6 +140,7 @@ def query_items(
     source: str | None = None,
     min_score: float = 0.0,
     search: str | None = None,
+    category: str | None = None,
     limit: int = 20,
 ) -> list[sqlite3.Row]:
     """按条件筛选已打分条目（供每日导读使用）。"""
@@ -123,6 +152,9 @@ def query_items(
     if source:
         where += " AND source = ?"
         params.append(source)
+    if category:
+        where += " AND category = ?"
+        params.append(category)
     if search:
         where += " AND (title LIKE ? OR summary_ai LIKE ?)"
         params += [f"%{search}%", f"%{search}%"]

@@ -1,4 +1,4 @@
-"""FastAPI Web 界面：导读 + 榜单 + 搜索 + 知识库问答 + 一键运行。"""
+"""FastAPI Web 界面：导读 + 榜单（翻页/领域筛选）+ 搜索 + 知识库问答 + 一键运行。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,10 +12,12 @@ from .config import load_config
 from .db import (
     connect,
     count_embeddings,
+    count_feed_items,
     count_high_score,
     count_items,
     count_recent,
     count_sources,
+    list_categories,
     list_items,
     list_sources,
 )
@@ -33,6 +35,7 @@ class AskRequest(BaseModel):
 class DigestRequest(BaseModel):
     hours: int | None = None      # 时间范围：24/72/168，None=全部
     source: str | None = None     # 限定信息源，None=全部
+    category: str | None = None   # 限定领域，None=全部
     min_score: float = 7.0        # 评分门槛
     keyword: str | None = None    # 关键词过滤
     limit: int = 20               # 参与生成的条数
@@ -46,19 +49,40 @@ def _row_to_dict(row) -> dict:
         "time": (row["published_at"] or row["fetched_at"] or "")[:16],
         "score": row["score"],
         "summary": row["summary_ai"],
+        "category": row["category"],
     }
 
 
 def create_app(config_path: str = "config.yaml") -> FastAPI:
     config = load_config(config_path)
-    app = FastAPI(title="intel-hub", version="0.3.0")
+    app = FastAPI(title="intel-hub", version="0.4.0")
 
     @app.get("/api/items")
-    def api_items(sort: str = "top", limit: int = 50, q: str | None = None):
+    def api_items(
+        sort: str = "top",
+        page: int = 1,
+        page_size: int = 20,
+        q: str | None = None,
+        category: str | None = None,
+    ):
         conn = connect(config.db_path)
         try:
-            rows = list_items(conn, limit, order_by_score=(sort == "top"), search=q)
-            return {"items": [_row_to_dict(r) for r in rows]}
+            page = max(page, 1)
+            page_size = min(max(page_size, 1), 100)
+            rows = list_items(
+                conn,
+                limit=page_size,
+                offset=(page - 1) * page_size,
+                order_by_score=(sort == "top"),
+                search=q,
+                category=category,
+            )
+            return {
+                "items": [_row_to_dict(r) for r in rows],
+                "total": count_feed_items(conn, search=q, category=category),
+                "page": page,
+                "page_size": page_size,
+            }
         finally:
             conn.close()
 
@@ -84,6 +108,14 @@ def create_app(config_path: str = "config.yaml") -> FastAPI:
         finally:
             conn.close()
 
+    @app.get("/api/categories")
+    def api_categories():
+        conn = connect(config.db_path)
+        try:
+            return {"categories": list_categories(conn)}
+        finally:
+            conn.close()
+
     @app.post("/api/ask")
     def api_ask(req: AskRequest):
         conn = connect(config.db_path)
@@ -101,6 +133,7 @@ def create_app(config_path: str = "config.yaml") -> FastAPI:
                 conn,
                 hours=req.hours,
                 source=req.source,
+                category=req.category,
                 min_score=req.min_score,
                 keyword=req.keyword,
                 limit=req.limit,
@@ -110,7 +143,7 @@ def create_app(config_path: str = "config.yaml") -> FastAPI:
 
     @app.post("/api/pipeline/run")
     def api_pipeline_run():
-        """一键运行完整流水线（抓取→去重→打分→索引），返回各环节统计。"""
+        """一键运行完整流水线（抓取→去重→打分→正文→分块→索引），返回各环节统计。"""
         conn = connect(config.db_path)
         try:
             stats = run_full(config, conn)
@@ -119,6 +152,8 @@ def create_app(config_path: str = "config.yaml") -> FastAPI:
                            if isinstance(v, int) and not k.startswith("_")),
                 "duplicates": stats.get("_duplicates", 0),
                 "scored": stats.get("_scored", 0),
+                "content": stats.get("_content", 0),
+                "chunked": stats.get("_chunked", 0),
                 "embedded": stats.get("_embedded", 0),
                 "failed_sources": [k for k, v in stats.items()
                                    if isinstance(v, str) and not k.startswith("_")],
