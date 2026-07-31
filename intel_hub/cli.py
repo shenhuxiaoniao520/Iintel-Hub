@@ -1,4 +1,4 @@
-"""命令行入口：fetch / enrich / embed / ask / list / stats / run。"""
+"""命令行入口：fetch / enrich / embed / ask / list / stats / run / serve。"""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +37,10 @@ def main() -> None:
 
     sub.add_parser("stats", help="查看库内总条数")
     sub.add_parser("run", help="常驻模式：按 config.yaml 的间隔自动循环")
+
+    serve_parser = sub.add_parser("serve", help="启动 Web 界面")
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8000)
 
     args = parser.parse_args()
     config = load_config(args.config)
@@ -82,3 +86,10 @@ def main() -> None:
         print(f"库内共 {count_items(conn)} 条，向量索引 {count_embeddings(conn)} 条。")
     elif args.command == "run":
         run_daemon(config)
+    elif args.command == "serve":
+        import uvicorn
+
+        from .web import create_app
+
+        print(f"Web 界面启动: http://{args.host}:{args.port}")
+        uvicorn.run(create_app(args.config), host=args.host, port=args.port)

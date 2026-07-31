@@ -11,6 +11,51 @@ def test_parse_json_tolerates_code_fence():
     assert parse_json('{"a": 1}') == {"a": 1}
 
 
+def test_parse_json_salvages_embedded_block():
+    """模型在 JSON 前后输出废话时，能提取出最外层 JSON 块。"""
+    messy = '好的，这是结果：{"items": [{"index": 1, "score": 8, "summary": "x"}]} 希望对你有帮助'
+    assert parse_json(messy)["items"][0]["score"] == 8
+
+
+def test_parse_json_raises_llm_error_on_garbage():
+    import pytest
+    from intel_hub.llm import LLMError
+    with pytest.raises(LLMError):
+        parse_json("完全不是 JSON 的内容")
+
+
+def test_enrich_skips_failed_batch(monkeypatch):
+    """单批重试后仍失败只跳过该批，其余批次正常处理。"""
+    from intel_hub import llm
+    from intel_hub.config import Config
+    from intel_hub.enrich import enrich_pending
+    from pathlib import Path
+
+    conn = connect(":memory:")
+    entries = [
+        Entry(source="源", title=f"标题{i}", url=f"https://a.com/{i}",
+              author=None, published_at=None, summary="摘要")
+        for i in range(25)  # 3 批：10 + 10 + 5
+    ]
+    insert_entries(conn, entries)
+
+    calls = {"n": 0}
+
+    def fake_chat(system, user, **kw):
+        calls["n"] += 1
+        if calls["n"] <= 2:  # 第一批调用 + 重试都失败
+            raise llm.LLMError("模型输出的 JSON 无法解析")
+        return {"items": [{"index": i, "score": 7, "summary": "s"} for i in range(1, 11)]}
+
+    monkeypatch.setattr(llm, "chat_json", fake_chat)
+    config = Config(sources=[], interest_profile="测试", fetch_interval_minutes=60,
+                    db_path=Path(":memory:"))
+
+    done = enrich_pending(config, conn)
+    assert done == 15  # 第一批 10 条被跳过，后两批 15 条成功
+    assert conn.execute("SELECT COUNT(*) FROM items WHERE status='scored'").fetchone()[0] == 15
+
+
 def test_build_prompt_numbers_items():
     conn = connect(":memory:")
     insert_entries(conn, [

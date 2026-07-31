@@ -8,6 +8,18 @@ sources:
     url: "https://hnrss.org/frontpage"
   - name: "Solidot"
     url: "https://www.solidot.org/index.rss"
+  - name: "V2EX"
+    url: "https://www.v2ex.com/index.xml"
+  - name: "量子位"
+    url: "https://www.qbitai.com/feed"
+  - name: "InfoQ 中文"
+    url: "https://www.infoq.cn/feed"
+  - name: "爱范儿"
+    url: "https://www.ifanr.com/feed"
+  - name: "小众软件"
+    url: "https://www.appinn.com/feed"
+  - name: "36氪"
+    url: "https://36kr.com/feed"
 
 # 兴趣画像：Day 2 起用于 LLM 筛选打分，先用日常语言描述你想看什么
 interest_profile: |

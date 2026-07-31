@@ -71,23 +71,93 @@ def insert_entries(conn: sqlite3.Connection, entries: Iterable["Entry"]) -> int:
 
 
 def list_items(
-    conn: sqlite3.Connection, limit: int = 20, order_by_score: bool = False
+    conn: sqlite3.Connection,
+    limit: int = 20,
+    order_by_score: bool = False,
+    search: str | None = None,
 ) -> list[sqlite3.Row]:
     order = "score DESC" if order_by_score else "COALESCE(published_at, fetched_at) DESC"
+    where = "status != 'duplicate'"
+    params: list = []
+    if search:
+        where += " AND (title LIKE ? OR summary_ai LIKE ?)"
+        params += [f"%{search}%", f"%{search}%"]
+    params.append(limit)
     return conn.execute(
         f"""
         SELECT source, title, url, published_at, fetched_at, status, score, summary_ai
         FROM items
-        WHERE status != 'duplicate'
+        WHERE {where}
         ORDER BY {order}
         LIMIT ?
         """,
-        (limit,),
+        params,
     ).fetchall()
+
+
+def query_items(
+    conn: sqlite3.Connection,
+    hours: int | None = None,
+    source: str | None = None,
+    min_score: float = 0.0,
+    search: str | None = None,
+    limit: int = 20,
+) -> list[sqlite3.Row]:
+    """按条件筛选已打分条目（供每日导读使用）。"""
+    where = "status = 'scored' AND score >= ?"
+    params: list = [min_score]
+    if hours:
+        where += " AND fetched_at >= datetime('now', ?)"
+        params.append(f"-{hours} hours")
+    if source:
+        where += " AND source = ?"
+        params.append(source)
+    if search:
+        where += " AND (title LIKE ? OR summary_ai LIKE ?)"
+        params += [f"%{search}%", f"%{search}%"]
+    params.append(limit)
+    return conn.execute(
+        f"""
+        SELECT source, title, url, published_at, fetched_at, score, summary_ai
+        FROM items
+        WHERE {where}
+        ORDER BY score DESC, id DESC
+        LIMIT ?
+        """,
+        params,
+    ).fetchall()
+
+
+def list_sources(conn: sqlite3.Connection) -> list[str]:
+    """库内出现过的全部信息源（供筛选下拉框）。"""
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT source FROM items ORDER BY source"
+        ).fetchall()
+    ]
 
 
 def count_items(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+
+
+def count_recent(conn: sqlite3.Connection, hours: int = 24) -> int:
+    """近 N 小时入库的条数。"""
+    return conn.execute(
+        "SELECT COUNT(*) FROM items WHERE fetched_at >= datetime('now', ?)",
+        (f"-{hours} hours",),
+    ).fetchone()[0]
+
+
+def count_high_score(conn: sqlite3.Connection, threshold: float = 8.0) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM items WHERE score >= ?", (threshold,)
+    ).fetchone()[0]
+
+
+def count_sources(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT COUNT(DISTINCT source) FROM items").fetchone()[0]
 
 
 def get_items_for_embedding(conn: sqlite3.Connection, limit: int = 500) -> list[sqlite3.Row]:

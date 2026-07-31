@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>intel-hub · 个人情报站</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f5f6f8; color: #1a1a1a; }
+  .container { max-width: 860px; margin: 0 auto; padding: 24px 16px 60px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  header h1 { font-size: 22px; }
+  #run-btn { padding: 8px 16px; background: #1a1a1a; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  #run-btn:disabled { background: #aaa; cursor: wait; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chip { background: #fff; border-radius: 8px; padding: 8px 14px; font-size: 13px; color: #555; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .chip b { color: #1a1a1a; font-size: 15px; margin-right: 4px; }
+  nav { display: flex; gap: 8px; margin-bottom: 14px; }
+  nav button { padding: 8px 18px; border: 1px solid #ddd; background: #fff; border-radius: 20px; cursor: pointer; font-size: 14px; }
+  nav button.active { background: #1a1a1a; color: #fff; border-color: #1a1a1a; }
+  .toolbar { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; align-items: center; }
+  .toolbar input, .toolbar select { padding: 9px 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 13px; outline: none; background: #fff; }
+  .toolbar input:focus, .toolbar select:focus { border-color: #1a56db; }
+  .toolbar input { flex: 1; min-width: 120px; }
+  .gen-btn { padding: 9px 20px; background: #1a56db; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .gen-btn:disabled { background: #aaa; cursor: wait; }
+  .card { background: #fff; border-radius: 10px; padding: 16px 18px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .card .meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; color: #999; }
+  .badge { background: #fff3e0; color: #e65100; font-weight: 600; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  .src { background: #e8f0fe; color: #1a56db; padding: 2px 8px; border-radius: 10px; }
+  .card a.title { font-size: 16px; font-weight: 600; color: #1a1a1a; text-decoration: none; line-height: 1.4; }
+  .card a.title:hover { color: #1a56db; }
+  .card .summary { margin-top: 8px; font-size: 13px; color: #555; line-height: 1.6; }
+  .card .comment { margin-top: 8px; font-size: 13px; color: #1a56db; background: #f0f6ff; border-radius: 6px; padding: 8px 10px; line-height: 1.5; }
+  .overview { font-size: 15px; line-height: 1.8; }
+  .ask-box { display: flex; gap: 8px; margin-bottom: 16px; }
+  .ask-box input { flex: 1; padding: 12px 16px; border: 1px solid #ddd; border-radius: 10px; font-size: 15px; outline: none; }
+  .ask-box input:focus { border-color: #1a56db; }
+  .ask-box button { padding: 12px 24px; background: #1a56db; color: #fff; border: none; border-radius: 10px; cursor: pointer; font-size: 15px; }
+  .ask-box button:disabled { background: #aaa; cursor: wait; }
+  .q { font-weight: 600; margin-bottom: 8px; color: #1a56db; }
+  .answer { white-space: pre-wrap; line-height: 1.8; font-size: 15px; }
+  .cite { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #eee; font-size: 13px; color: #666; }
+  .cite a { color: #1a56db; text-decoration: none; }
+  .loading { color: #999; padding: 30px; text-align: center; }
+  .toast { font-size: 13px; color: #2e7d32; margin-bottom: 10px; min-height: 18px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>intel-hub</h1>
+    <button id="run-btn" onclick="runPipeline()">▶ 运行一轮</button>
+  </header>
+  <div class="chips" id="chips"></div>
+  <div class="toast" id="toast"></div>
+  <nav>
+    <button class="active" data-tab="digest">导读</button>
+    <button data-tab="top">高分榜</button>
+    <button data-tab="latest">最新</button>
+    <button data-tab="ask">知识库问答</button>
+  </nav>
+
+  <div id="digest-panel">
+    <div class="toolbar">
+      <select id="f-hours">
+        <option value="24">近 24 小时</option>
+        <option value="72">近 3 天</option>
+        <option value="168">近 7 天</option>
+        <option value="" selected>全部时间</option>
+      </select>
+      <select id="f-source"><option value="">全部来源</option></select>
+      <select id="f-score">
+        <option value="0">不限评分</option>
+        <option value="6">≥6 分</option>
+        <option value="7" selected>≥7 分</option>
+        <option value="8">≥8 分</option>
+        <option value="9">≥9 分</option>
+      </select>
+      <select id="f-limit">
+        <option value="10">10 条</option>
+        <option value="20" selected>20 条</option>
+        <option value="30">30 条</option>
+      </select>
+      <input id="f-keyword" placeholder="关键词（可选）" style="max-width:130px" />
+      <button class="gen-btn" id="digest-btn" onclick="genDigest()">生成导读</button>
+    </div>
+    <div id="digest-area">
+      <div class="card"><div class="loading">选好条件，点「生成导读」</div></div>
+    </div>
+  </div>
+
+  <div id="feed-panel" class="hidden">
+    <div class="toolbar">
+      <input id="search" placeholder="搜索标题或摘要，回车确认" />
+    </div>
+    <div id="feed"></div>
+  </div>
+
+  <div id="ask-panel" class="hidden">
+    <div class="ask-box">
+      <input id="question" placeholder="问问你的知识库，比如：最近 AI 领域有什么值得关注的？" />
+      <button id="ask-btn" onclick="ask()">提问</button>
+    </div>
+    <div id="answer-area"></div>
+  </div>
+</div>
+
+<script>
+let currentTab = 'digest';
+
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentTab = btn.dataset.tab;
+    document.getElementById('digest-panel').classList.toggle('hidden', currentTab !== 'digest');
+    document.getElementById('feed-panel').classList.toggle('hidden',
+      currentTab === 'digest' || currentTab === 'ask');
+    document.getElementById('ask-panel').classList.toggle('hidden', currentTab !== 'ask');
+    if (currentTab === 'top' || currentTab === 'latest') loadItems();
+  };
+});
+
+async function loadStats() {
+  const r = await fetch('/api/stats');
+  const d = await r.json();
+  document.getElementById('chips').innerHTML = `
+    <span class="chip"><b>${d.items}</b>条情报</span>
+    <span class="chip"><b>${d.recent_24h}</b>24h 新增</span>
+    <span class="chip"><b>${d.high_score}</b>高分(≥8)</span>
+    <span class="chip"><b>${d.sources}</b>个信息源</span>
+    <span class="chip"><b>${d.embeddings}</b>条向量索引</span>`;
+}
+
+async function loadSources() {
+  const r = await fetch('/api/sources');
+  const d = await r.json();
+  const sel = document.getElementById('f-source');
+  sel.innerHTML = '<option value="">全部来源</option>'
+    + d.sources.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+}
+
+async function loadItems() {
+  const feed = document.getElementById('feed');
+  feed.innerHTML = '<div class="loading">加载中…</div>';
+  const q = document.getElementById('search').value.trim();
+  const r = await fetch(`/api/items?sort=${currentTab}&limit=50&q=${encodeURIComponent(q)}`);
+  const d = await r.json();
+  feed.innerHTML = d.items.map(renderCard).join('') || '<div class="loading">没有匹配的条目</div>';
+}
+
+function renderCard(it) {
+  return `
+    <div class="card">
+      <div class="meta">
+        ${it.score != null ? `<span class="badge">★ ${it.score}</span>` : ''}
+        <span class="src">${esc(it.source)}</span>
+        <span>${esc(it.time)}</span>
+      </div>
+      <a class="title" href="${esc(it.url)}" target="_blank">${esc(it.title)}</a>
+      ${it.comment ? `<div class="comment">编辑点评：${esc(it.comment)}</div>` : ''}
+      ${it.summary ? `<div class="summary">${esc(it.summary)}</div>` : ''}
+    </div>`;
+}
+
+async function genDigest() {
+  const btn = document.getElementById('digest-btn');
+  const area = document.getElementById('digest-area');
+  btn.disabled = true;
+  area.innerHTML = '<div class="card"><div class="loading">AI 编辑撰写导读中…</div></div>';
+  const body = {
+    hours: document.getElementById('f-hours').value || null,
+    source: document.getElementById('f-source').value || null,
+    min_score: parseFloat(document.getElementById('f-score').value),
+    limit: parseInt(document.getElementById('f-limit').value),
+    keyword: document.getElementById('f-keyword').value.trim() || null,
+  };
+  if (body.hours) body.hours = parseInt(body.hours);
+  try {
+    const r = await fetch('/api/digest', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    });
+    const d = await r.json();
+    area.innerHTML = `<div class="card"><div class="overview">📰 ${esc(d.overview)}
+      <div style="font-size:12px;color:#999;margin-top:6px">基于 ${d.items.length} 条情报生成</div></div></div>`
+      + d.items.map(renderCard).join('');
+  } catch (e) {
+    area.innerHTML = '<div class="card"><div class="loading">生成失败，请重试</div></div>';
+  }
+  btn.disabled = false;
+}
+
+async function runPipeline() {
+  const btn = document.getElementById('run-btn');
+  const toast = document.getElementById('toast');
+  btn.disabled = true;
+  btn.textContent = '运行中…';
+  toast.textContent = '抓取 → 去重 → 打分 → 索引，可能需要一两分钟';
+  try {
+    const r = await fetch('/api/pipeline/run', {method: 'POST'});
+    const d = await r.json();
+    toast.textContent = `完成：新增 ${d.new} · 去重 ${d.duplicates} · 打分 ${d.scored} · 索引 ${d.embedded}`
+      + (d.failed_sources.length ? `（失败源：${d.failed_sources.join('、')}）` : '');
+    loadStats();
+    loadSources();
+    if (currentTab === 'top' || currentTab === 'latest') loadItems();
+  } catch (e) {
+    toast.textContent = '运行失败，请查看服务端日志';
+  }
+  btn.disabled = false;
+  btn.textContent = '▶ 运行一轮';
+}
+
+async function ask() {
+  const input = document.getElementById('question');
+  const btn = document.getElementById('ask-btn');
+  const area = document.getElementById('answer-area');
+  const q = input.value.trim();
+  if (!q) return;
+  btn.disabled = true;
+  area.insertAdjacentHTML('afterbegin',
+    '<div class="card" id="pending"><div class="loading">思考中…</div></div>');
+  try {
+    const r = await fetch('/api/ask', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({question: q})
+    });
+    const d = await r.json();
+    const cites = d.sources.map(s =>
+      `<div>[${s.index}] <a href="${esc(s.url)}" target="_blank">${esc(s.title)}</a>（${esc(s.source)} · 相似度 ${s.similarity}）</div>`
+    ).join('');
+    document.getElementById('pending').outerHTML =
+      `<div class="card"><div class="q">Q：${esc(q)}</div><div class="answer">${esc(d.answer)}</div>
+       ${cites ? `<div class="cite">${cites}</div>` : ''}</div>`;
+  } catch (e) {
+    document.getElementById('pending').outerHTML =
+      '<div class="card"><div class="loading">出错了，请重试</div></div>';
+  }
+  input.value = '';
+  btn.disabled = false;
+}
+
+document.getElementById('question').addEventListener('keydown', e => {
+  if (e.key === 'Enter') ask();
+});
+document.getElementById('search').addEventListener('keydown', e => {
+  if (e.key === 'Enter') loadItems();
+});
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+loadStats();
+loadSources();
+</script>
+</body>
+</html>

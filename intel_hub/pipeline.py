@@ -1,4 +1,4 @@
-"""抓取流水线：遍历信息源 -> 解析 -> 去重入库 -> 相似度去重。"""
+"""抓取流水线：信息源 -> 解析 -> 去重 -> 打分 -> 向量索引 全链路。"""
 from __future__ import annotations
 
 import sqlite3
@@ -6,7 +6,9 @@ import sqlite3
 from .config import Config
 from .db import insert_entries
 from .dedup import dedup_recent
+from .enrich import enrich_pending
 from .fetcher import fetch_source
+from .rag import embed_pending_items
 
 
 def run_fetch(config: Config, conn: sqlite3.Connection) -> dict[str, int | str]:
@@ -20,4 +22,12 @@ def run_fetch(config: Config, conn: sqlite3.Connection) -> dict[str, int | str]:
         except Exception as exc:  # 单个源失败不拖垮整轮抓取
             stats[source.name] = f"失败: {exc}"
     stats["_duplicates"] = dedup_recent(conn)
+    return stats
+
+
+def run_full(config: Config, conn: sqlite3.Connection) -> dict[str, int | str]:
+    """完整一轮：抓取 → 去重 → LLM 打分 → 向量索引。调度器和 Web 一键运行共用。"""
+    stats = run_fetch(config, conn)
+    stats["_scored"] = enrich_pending(config, conn)
+    stats["_embedded"] = embed_pending_items(conn)
     return stats

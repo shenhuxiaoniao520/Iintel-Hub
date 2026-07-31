@@ -26,8 +26,21 @@ def build_prompt(items: list[sqlite3.Row]) -> str:
     return "\n".join(lines)
 
 
+def _chat_with_retry(system: str, user: str, retries: int = 1) -> dict:
+    """批量调用失败时重试一次（模型偶尔输出非法 JSON 或网络抖动）。"""
+    for attempt in range(retries + 1):
+        try:
+            return llm.chat_json(system, user)
+        except Exception:
+            if attempt >= retries:
+                raise
+
+
 def enrich_pending(config: Config, conn: sqlite3.Connection, limit: int = 50) -> int:
-    """对 status='new' 的条目逐批调用 LLM，写入评分与摘要。返回成功处理的条数。"""
+    """对 status='new' 的条目逐批调用 LLM，写入评分与摘要。返回成功处理的条数。
+
+    单批失败（重试后仍失败）只跳过该批，不影响其余批次和后续流水线环节。
+    """
     rows = conn.execute(
         "SELECT id, source, title, summary_raw FROM items WHERE status='new' ORDER BY id LIMIT ?",
         (limit,),
@@ -39,7 +52,11 @@ def enrich_pending(config: Config, conn: sqlite3.Connection, limit: int = 50) ->
     done = 0
     for i in range(0, len(rows), BATCH_SIZE):
         batch = rows[i : i + BATCH_SIZE]
-        result = llm.chat_json(system, build_prompt(batch))
+        try:
+            result = _chat_with_retry(system, build_prompt(batch))
+        except Exception as exc:
+            print(f"  第 {i // BATCH_SIZE + 1} 批（{len(batch)} 条）处理失败，已跳过: {exc}")
+            continue
         by_index = {int(it["index"]): it for it in result.get("items", [])}
         for j, row in enumerate(batch, 1):
             item = by_index.get(j)

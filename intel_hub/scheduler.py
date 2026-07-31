@@ -1,4 +1,4 @@
-"""定时调度：周期性自动执行 抓取 -> 去重 -> LLM 打分。"""
+"""定时调度：周期性自动执行完整流水线（抓取→去重→打分→索引）。"""
 from __future__ import annotations
 
 from datetime import datetime
@@ -6,9 +6,8 @@ from datetime import datetime
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from .config import Config
-from .db import connect, count_items
-from .enrich import enrich_pending
-from .pipeline import run_fetch
+from .db import connect, count_embeddings, count_items
+from .pipeline import run_full
 
 
 def _job(config: Config) -> None:
@@ -16,11 +15,14 @@ def _job(config: Config) -> None:
     print(f"\n[{now}] 开始一轮抓取...", flush=True)
     conn = connect(config.db_path)  # 每轮新建连接，避免 sqlite 跨线程问题
     try:
-        stats = run_fetch(config, conn)
-        new_total = sum(v for v in stats.values() if isinstance(v, int))
-        print(f"[{now}] 新增 {new_total} 条，相似去重 {stats.get('_duplicates', 0)} 条", flush=True)
-        done = enrich_pending(config, conn)
-        print(f"[{now}] 打分完成 {done} 条，库内共 {count_items(conn)} 条", flush=True)
+        stats = run_full(config, conn)
+        new_total = sum(v for k, v in stats.items() if isinstance(v, int) and not k.startswith("_"))
+        print(
+            f"[{now}] 新增 {new_total} 条，去重 {stats.get('_duplicates', 0)}，"
+            f"打分 {stats.get('_scored', 0)}，索引 {stats.get('_embedded', 0)}，"
+            f"库内共 {count_items(conn)} 条 / 索引 {count_embeddings(conn)} 条",
+            flush=True,
+        )
     except Exception as exc:  # 单轮失败不影响后续调度
         print(f"[{now}] 本轮失败: {exc}", flush=True)
     finally:
