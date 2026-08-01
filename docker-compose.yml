@@ -1,0 +1,17 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env          # DEEPSEEK_API_KEY 等，不进镜像
+    volumes:
+      - ./data:/app/data    # SQLite 数据持久化在宿主机
+    restart: unless-stopped
+
+  scheduler:
+    build: .
+    command: ["python", "-m", "intel_hub", "run"]  # 定时抓取调度
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
